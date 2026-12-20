@@ -36,7 +36,7 @@ if ($cargoVersion -ne $version) { throw "Cargo.toml says $cargoVersion but tauri
 $visibility = gh repo view $Repo --json visibility --jq .visibility
 if ($LASTEXITCODE -ne 0) { throw "GitHub repo $Repo not found (or gh is not logged in)" }
 # Installed copies download latest.json and the installer without signing in to GitHub.
-if ($visibility -ne "PUBLIC") { throw "$Repo is $visibility: installed copies cannot download from a private repo. Make it public first." }
+if ($visibility -ne "PUBLIC") { throw "$Repo is ${visibility}: installed copies cannot download from a private repo. Make it public first." }
 gh release view $tag --repo $Repo 2>$null | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "Release $tag already exists: bump the version first" }
 
