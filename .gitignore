@@ -6,3 +6,5 @@ test-media/*.mkv
 test-media/*.flac
 test-media/*.mp4
 test-media/music/
+Echo_*_setup.exe
+src-tauri/target-installer/

@@ -23,6 +23,7 @@ pub const EV_LOG_MESSAGE: i32 = 2;
 pub const EV_START_FILE: i32 = 6;
 pub const EV_END_FILE: i32 = 7;
 pub const EV_FILE_LOADED: i32 = 8;
+pub const EV_PLAYBACK_RESTART: i32 = 21;
 pub const EV_PROPERTY_CHANGE: i32 = 22;
 
 #[repr(C)]

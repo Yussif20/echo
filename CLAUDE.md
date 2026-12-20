@@ -19,12 +19,16 @@ what was verified). That folder is throwaway.
     src-tauri/src/lib.rs      window setup, mpv options, event pump, commands, open / resume logic
     src-tauri/src/mpv.rs      minimal libmpv binding, loaded at run time with libloading
     src-tauri/src/cover.rs    cover art: embedded picture (lofty), else cover.jpg / folder.jpg
+    src-tauri/src/media.rs    Windows media controls (souvlaki): media keys, volume flyout, lock screen
+    src-tauri/src/update.rs   self-update from GitHub releases (tauri-plugin-updater)
+    src-tauri/nsis/hooks.nsh  installer hook: registers Echo in Windows "Default apps"
+    release.ps1               build, sign and publish a release (from Sahm's)
     vendor/libmpv-2.dll       git-ignored (120 MB); get it with tools/get-libmpv.ps1
     vendor/include/mpv/       libmpv headers, for reference when extending mpv.rs
     test-media/               styled.ass + an Arabic Windows-1256 .srt (kept); generated
                               media (.mkv, .mp4, .flac, music/) is git-ignored, see "Test media"
     tools/get-libmpv.ps1      downloads the pinned shinchiro build and checks its SHA-256
-    assets/icon.svg           master app icon ("Echo play": a play button and two fading echoes)
+    assets/icon.svg           master app icon (a white play button on the gradient tile)
 
 ## How it works
 
@@ -68,6 +72,20 @@ what was verified). That folder is throwaway.
   pieces (artist + path) go in separate `<bdi>`.
 - **Full screen** must turn decorations off too (`setFs` in main.js), or a transparent window
   keeps its title bar.
+- **Media keys / Windows media controls.** `media.rs` owns souvlaki's controls on its own
+  thread; the event pump sends it `Track` (file-loaded: tags + cover written to
+  `%APPDATA%\com.yusif.echo\smtc-cover-*.jpg`), `State` (pause, after a seek) and `Idle`.
+  Button presses become mpv commands directly, not through the page.
+- **File types.** `bundle.fileAssociations` in tauri.conf.json makes the installer add
+  "Open with Echo" for the video and audio extensions; `nsis/hooks.nsh` adds Echo to
+  Settings > Default apps (`RegisteredApplications` + `Capabilities`). Keep the two
+  extension lists equal. `.ts` / `.mts` are left out on purpose (TypeScript).
+- **Updates.** Like Sahm: `latest.json` on the newest GitHub release, signed with
+  `%USERPROFILE%\.tauri\echo.key` (keep a backup; without it installed copies refuse
+  updates). The page checks quietly 8 s after start and every 6 h, and shows a toast with
+  "Update now"; Settings has "Check for updates". `install_update` saves the resume point,
+  then the installer (passive) closes Echo and reopens it. Error texts from update.rs are
+  English sentences that the page passes through `T()`, so they need lang.js entries.
 - **Subtitles.** `sub-auto=fuzzy` loads matching .srt / .ass next to the video; `slang`
   prefers Arabic then English. While the control bar shows, `liftSubs()` raises
   `sub-margin-y` so text subtitles are not hidden behind it (ASS lines with their own
@@ -92,7 +110,14 @@ what was verified). That folder is throwaway.
     npm install
     npm run dev                       tauri dev (or: cd src-tauri && cargo build)
     src-tauri\target\debug\echo.exe "file.mkv"
-    npm run build                     NSIS installer (libmpv-2.dll is bundled as a resource)
+    .\release.ps1                     bump version in tauri.conf.json + Cargo.toml, write
+                                      release-notes.md, then build + sign + publish to GitHub
+
+Installing from a Claude desktop session: run the installer through the Terminal panel
+(run_in_terminal), not the Bash tool. Bash runs inside the Claude app's package, so an
+install from there lands in its private copy of %LOCALAPPDATA% / HKCU that Explorer never
+sees. The same goes for Echo's data folder: debug builds started from Bash keep their
+recent list and resume points in that private copy.
 
 ## Icon
 
@@ -119,5 +144,7 @@ event.listen and getCurrentWindow as no-ops) and serve it on 127.0.0.1.
 ## Known gaps
 
 - No library (scanning folders), no playlist panel, no shuffle, no equalizer yet.
-- Not tried: multi-monitor / DPI moves, HDR output, sleep / resume, a real installer build.
-- No updater, tray, file associations, media keys or phone remote yet.
+- Not tried: multi-monitor / DPI moves, HDR output, sleep / resume.
+- No tray or phone remote yet.
+- The GitHub repo is private, so updates cannot be downloaded until it is made public
+  (release.ps1 refuses to publish to a private repo).

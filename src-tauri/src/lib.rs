@@ -1,5 +1,7 @@
 mod cover;
+mod media;
 mod mpv;
+mod update;
 
 use mpv::Mpv;
 use serde_json::{json, Value};
@@ -136,6 +138,21 @@ async fn cover_art(path: String) -> Option<String> {
 }
 
 #[tauri::command]
+fn app_version(app: tauri::AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+#[tauri::command]
+async fn check_update(app: tauri::AppHandle) -> Result<Option<update::UpdateInfo>, String> {
+    update::check(&app).await
+}
+
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    update::install(app).await
+}
+
+#[tauri::command]
 async fn pick_file(app: tauri::AppHandle, kind: String) -> Option<String> {
     let d = app.dialog().file();
     let d = if kind == "sub" {
@@ -161,7 +178,9 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![mpv_command, mpv_set, mpv_get, mpv_snapshot, open_files, cover_art, pick_file])
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![mpv_command, mpv_set, mpv_get, mpv_snapshot, open_files, cover_art, pick_file,
+            app_version, check_update, install_update])
         .setup(|app| {
             let win = app.get_webview_window("main").unwrap();
             let hwnd = win.hwnd()?.0 as isize;
@@ -203,6 +222,7 @@ pub fn run() {
                 mpv.observe(i as u64, name);
             }
             push_mpv_down_soon(hwnd);
+            let smtc = media::start(hwnd, mpv.clone(), data.clone());
 
             // Event pump: mpv -> page.
             let ev_mpv = mpv.clone();
@@ -218,11 +238,22 @@ pub fn run() {
                             } else {
                                 Value::Null
                             };
-                            let _ = handle.emit("mpv-prop", json!({ "name": mpv::cstr(p.name), "value": v }));
+                            let name = mpv::cstr(p.name);
+                            match name.as_str() {
+                                "pause" => { let _ = smtc.send(media::Msg::State); }
+                                "idle-active" if v == Value::Bool(true) => { let _ = smtc.send(media::Msg::Idle); }
+                                _ => {}
+                            }
+                            let _ = handle.emit("mpv-prop", json!({ "name": name, "value": v }));
                         }
                         mpv::EV_FILE_LOADED => {
                             push_mpv_down_soon(hwnd);
+                            let _ = smtc.send(media::Msg::Track);
                             let _ = handle.emit("mpv-event", json!({ "event": "file-loaded" }));
+                        }
+                        mpv::EV_PLAYBACK_RESTART => {
+                            // After a seek: Windows' flyout moves its position bar.
+                            let _ = smtc.send(media::Msg::State);
                         }
                         mpv::EV_START_FILE => {
                             let _ = handle.emit("mpv-event", json!({ "event": "start-file" }));

@@ -3,7 +3,9 @@
   "productName": "Echo",
   "version": "0.1.0",
   "identifier": "com.yusif.echo",
-  "build": { "frontendDist": "../src" },
+  "build": {
+    "frontendDist": "../src"
+  },
   "app": {
     "withGlobalTauri": true,
     "windows": [
@@ -15,15 +17,98 @@
         "minWidth": 640,
         "minHeight": 360,
         "transparent": true,
-        "backgroundColor": [0, 0, 0, 0]
+        "backgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ]
       }
     ],
-    "security": { "csp": null }
+    "security": {
+      "csp": null
+    }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
-    "resources": { "../vendor/libmpv-2.dll": "libmpv-2.dll" },
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"]
+    "targets": [
+      "nsis"
+    ],
+    "resources": {
+      "../vendor/libmpv-2.dll": "libmpv-2.dll"
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "createUpdaterArtifacts": true,
+    "publisher": "Echo",
+    "shortDescription": "Echo - video and music player",
+    "fileAssociations": [
+      {
+        "ext": [
+          "mkv",
+          "mp4",
+          "m4v",
+          "avi",
+          "mov",
+          "wmv",
+          "webm",
+          "flv",
+          "m2ts",
+          "mpg",
+          "mpeg",
+          "3gp",
+          "ogv",
+          "vob"
+        ],
+        "name": "Echo.Video",
+        "description": "Video",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "mp3",
+          "flac",
+          "m4a",
+          "aac",
+          "ogg",
+          "opus",
+          "wav",
+          "wma",
+          "ape",
+          "wv",
+          "mka",
+          "aiff"
+        ],
+        "name": "Echo.Audio",
+        "description": "Audio",
+        "role": "Viewer"
+      }
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "Arabic",
+          "English"
+        ],
+        "displayLanguageSelector": false,
+        "installerHooks": "./nsis/hooks.nsh"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNGOTBEOTk2OEQ1RTZCMzcKUldRM2ExNk5sdG1RUHlGNThRVXBpcjZESkVWYkp0cWc0M2hCdkVRb3ZDb2c2ZWNRU2lYZ1lNeW0K",
+      "endpoints": [
+        "https://github.com/Yussif20/echo/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

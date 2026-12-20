@@ -22,7 +22,7 @@ fn sniff_mime(bytes: &[u8]) -> &'static str {
     }
 }
 
-fn from_tags(path: &Path) -> Option<String> {
+fn from_tags(path: &Path) -> Option<(&'static str, Vec<u8>)> {
     let tagged = lofty::read_from_path(path).ok()?;
     let pics: Vec<_> = tagged.tags().iter().flat_map(|t| t.pictures().iter()).collect();
     let pic = pics
@@ -30,10 +30,10 @@ fn from_tags(path: &Path) -> Option<String> {
         .find(|p| p.pic_type() == PictureType::CoverFront)
         .or_else(|| pics.first())?;
     let data = pic.data();
-    (data.len() <= MAX_BYTES).then(|| data_url(sniff_mime(data), data))
+    (data.len() <= MAX_BYTES).then(|| (sniff_mime(data), data.to_vec()))
 }
 
-fn from_folder(path: &Path) -> Option<String> {
+fn from_folder(path: &Path) -> Option<(&'static str, Vec<u8>)> {
     let dir = path.parent()?;
     let entries: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).collect();
     for name in FOLDER_NAMES {
@@ -43,7 +43,7 @@ fn from_folder(path: &Path) -> Option<String> {
             if stem == *name && matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
                 let bytes = std::fs::read(p).ok()?;
                 if bytes.len() <= MAX_BYTES {
-                    return Some(data_url(sniff_mime(&bytes), &bytes));
+                    return Some((sniff_mime(&bytes), bytes));
                 }
             }
         }
@@ -51,10 +51,16 @@ fn from_folder(path: &Path) -> Option<String> {
     None
 }
 
-pub fn find(path: &str) -> Option<String> {
+/// The cover's MIME type and bytes.
+pub fn find_bytes(path: &str) -> Option<(&'static str, Vec<u8>)> {
     let p = Path::new(path);
     if !p.is_file() {
         return None;
     }
     from_tags(p).or_else(|| from_folder(p))
+}
+
+/// The cover as a data: URL, for the page.
+pub fn find(path: &str) -> Option<String> {
+    find_bytes(path).map(|(mime, bytes)| data_url(mime, &bytes))
 }

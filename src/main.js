@@ -39,8 +39,8 @@ const ICONS = {
 };
 function icon(name) {
   if (name === 'logo') {   // same drawing as assets/icon.svg, without the tile
-    return '<svg class="i" viewBox="18 28 76 64" fill="#fff" stroke="#fff" stroke-width="4" stroke-linejoin="round">'
-      + '<path d="M24 34v52l40-26z" opacity=".25"/><path d="M36 34v52l40-26z" opacity=".5"/><path d="M48 34v52l40-26z"/></svg>';
+    return '<svg class="i" viewBox="34 22 66 76" fill="#fff" stroke="#fff" stroke-width="6" stroke-linejoin="round">'
+      + '<path d="M44 32v56l46-28z"/></svg>';
   }
   return `<svg class="i" viewBox="0 0 24 24"><path d="${ICONS[name]}"/></svg>`;
 }
@@ -319,7 +319,42 @@ $('setBtn').onclick = () => openMenu($('setBtn'), () => [
   { label: 'العربية', checked: EchoLang.lang === 'ar', run: () => setLang('ar') },
   { sep: 1 },
   { label: T('Engine info'), checked: !$('info').classList.contains('hidden'), run: toggleInfo },
+  { label: T('Check for updates'), run: () => checkUpdate(false) },
+  { head: `Echo ${appVersion}` },
 ]);
+
+// ---- updates (GitHub releases, like Sahm) ---------------------------------------
+let appVersion = '';
+invoke('app_version').then((v) => { appVersion = v; });
+let updating = false;
+
+// quiet: the automatic check says nothing when there is no update or no internet.
+async function checkUpdate(quiet) {
+  if (updating) return;
+  if (!quiet) toast(T('Checking for updates…'));
+  try {
+    const info = await invoke('check_update');
+    if (info) toast(`${T('New version')} ${info.version}`, T('Update now'), installUpdate, 20000);
+    else if (!quiet) toast(T('You have the latest version'), null, null, 2500);
+  } catch (err) {
+    if (!quiet) toast(T(String(err)), null, null, 4000);
+  }
+}
+async function installUpdate() {
+  updating = true;
+  toast(T('Downloading update…'), null, null, 600000);
+  try {
+    await invoke('install_update');   // the installer closes Echo and opens the new one
+  } catch (err) {
+    updating = false;
+    toast(T(String(err)), null, null, 4000);
+  }
+}
+TA.event.listen('update-progress', ({ payload: { done, total } }) => {
+  if (total) $('toastText').textContent = `${T('Downloading update…')} ${Math.round((done / total) * 100)}%`;
+});
+setTimeout(() => checkUpdate(true), 8000);
+setInterval(() => checkUpdate(true), 6 * 3600 * 1000);
 
 let subScale = +(localStorage.getItem('echo.subScale') || 1);
 function setSubScale(v) {

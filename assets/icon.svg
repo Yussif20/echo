@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 120 120">
-  <!-- Echo app icon: a play button followed by two fading echoes. Master for tauri icon. -->
+  <!-- Echo app icon: a play button on the gradient tile. Master for tauri icon. -->
   <defs>
     <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#22d3ee"/>
@@ -8,7 +8,6 @@
     </linearGradient>
   </defs>
   <rect width="120" height="120" rx="28" fill="url(#g)"/>
-  <path d="M24 34v52l40-26z" fill="#fff" opacity=".25" stroke="#fff" stroke-opacity=".25" stroke-width="4" stroke-linejoin="round"/>
-  <path d="M36 34v52l40-26z" fill="#fff" opacity=".5" stroke="#fff" stroke-opacity=".5" stroke-width="4" stroke-linejoin="round"/>
-  <path d="M48 34v52l40-26z" fill="#fff" stroke="#fff" stroke-width="4" stroke-linejoin="round"/>
+  <!-- x 44..90: the triangle's centroid sits at the tile's centre, so it looks centred -->
+  <path d="M44 32v56l46-28z" fill="#fff" stroke="#fff" stroke-width="6" stroke-linejoin="round"/>
 </svg>
