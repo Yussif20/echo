@@ -38,10 +38,9 @@ const ICONS = {
   minus: 'M5 11h14v2H5z',
 };
 function icon(name) {
-  if (name === 'logo') {
-    return '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round">'
-      + '<circle cx="6" cy="12" r="2.4" fill="#fff" stroke="none"/><path d="M10.5 8.2a5.5 5.5 0 0 1 0 7.6"/>'
-      + '<path d="M14 5.4a9.5 9.5 0 0 1 0 13.2"/><path d="M17.5 2.6a13.5 13.5 0 0 1 0 18.8" opacity=".55"/></svg>';
+  if (name === 'logo') {   // same drawing as assets/icon.svg, without the tile
+    return '<svg class="i" viewBox="18 28 76 64" fill="#fff" stroke="#fff" stroke-width="4" stroke-linejoin="round">'
+      + '<path d="M24 34v52l40-26z" opacity=".25"/><path d="M36 34v52l40-26z" opacity=".5"/><path d="M48 34v52l40-26z"/></svg>';
   }
   return `<svg class="i" viewBox="0 0 24 24"><path d="${ICONS[name]}"/></svg>`;
 }

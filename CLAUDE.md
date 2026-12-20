@@ -24,6 +24,7 @@ what was verified). That folder is throwaway.
     test-media/               styled.ass + an Arabic Windows-1256 .srt (kept); generated
                               media (.mkv, .mp4, .flac, music/) is git-ignored, see "Test media"
     tools/get-libmpv.ps1      downloads the pinned shinchiro build and checks its SHA-256
+    assets/icon.svg           master app icon ("Echo play": a play button and two fading echoes)
 
 ## How it works
 
@@ -93,6 +94,13 @@ what was verified). That folder is throwaway.
     src-tauri\target\debug\echo.exe "file.mkv"
     npm run build                     NSIS installer (libmpv-2.dll is bundled as a resource)
 
+## Icon
+
+`assets/icon.svg` is the master. After changing it run `npx tauri icon assets/icon.svg`, then
+delete what Windows does not use (`src-tauri/icons/android`, `ios`, `icon.icns`, `Square*`,
+`StoreLogo.png`, `64x64.png`). The in-app logo (`icon('logo')` in main.js) is the same
+drawing without the tile; keep the two in step.
+
 ## Test media
 
     cd test-media
@@ -112,4 +120,4 @@ event.listen and getCurrentWindow as no-ops) and serve it on 127.0.0.1.
 
 - No library (scanning folders), no playlist panel, no shuffle, no equalizer yet.
 - Not tried: multi-monitor / DPI moves, HDR output, sleep / resume, a real installer build.
-- No updater, tray, file associations, media keys or phone remote yet. Icon is Sahm's.
+- No updater, tray, file associations, media keys or phone remote yet.
