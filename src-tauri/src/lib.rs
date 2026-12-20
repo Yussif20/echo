@@ -1,3 +1,4 @@
+mod cover;
 mod mpv;
 
 use mpv::Mpv;
@@ -15,6 +16,7 @@ const WATCH: &[&str] = &[
     "hwdec-current", "video-params", "video-codec", "estimated-vf-fps", "frame-drop-count",
     "decoder-frame-drop-count", "audio-params", "audio-codec-name", "sid", "aid",
     "eof-reached", "idle-active", "speed", "sub-delay", "demuxer-cache-duration",
+    "path", "metadata", "playlist-pos", "playlist-count", "current-tracks/video",
 ];
 
 fn dll_path() -> PathBuf {
@@ -127,6 +129,12 @@ fn open_files(p: State<Player>, paths: Vec<String>) {
     open_paths(&p.0, &paths);
 }
 
+/// Cover picture of a music file as a data: URL (tags first, then cover.jpg & co).
+#[tauri::command]
+async fn cover_art(path: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || cover::find(&path)).await.ok().flatten()
+}
+
 #[tauri::command]
 async fn pick_file(app: tauri::AppHandle, kind: String) -> Option<String> {
     let d = app.dialog().file();
@@ -153,7 +161,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![mpv_command, mpv_set, mpv_get, mpv_snapshot, open_files, pick_file])
+        .invoke_handler(tauri::generate_handler![mpv_command, mpv_set, mpv_get, mpv_snapshot, open_files, cover_art, pick_file])
         .setup(|app| {
             let win = app.get_webview_window("main").unwrap();
             let hwnd = win.hwnd()?.0 as isize;
@@ -176,8 +184,15 @@ pub fn run() {
                 ("osd-level", "0".into()),
                 ("sub-auto", "fuzzy".into()),
                 ("slang", "ar,ara,en,eng".into()),
+                // Music: the page draws the cover; mpv must not show it as a video.
+                ("audio-display", "no".into()),
+                // Opening one file queues the others of the same kind in its folder,
+                // so "next" and the end of an episode go on to the next one.
+                ("autocreate-playlist", "same".into()),
                 ("watch-later-dir", later.to_string_lossy().into_owned()),
                 ("resume-playback", "yes".into()),
+                // Only per-file choices; volume, subtitle size, repeat etc. stay global.
+                ("watch-later-options", "start,vid,aid,sid,sub-delay,audio-delay".into()),
                 // Verbose log of the last run, for bug reports. Truncated at every start.
                 ("log-file", data.join("mpv.log").to_string_lossy().into_owned()),
                 ("terminal", "yes".into()),

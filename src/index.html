@@ -5,40 +5,67 @@
 <title>Echo</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
-  <div id="drop" class="hidden">Drop to play</div>
+<body class="mode-home">
+  <!-- Home: nothing is playing -->
+  <section id="home">
+    <div class="glow"></div>
+    <div id="homeIn">
+      <div id="brand"><span class="logo" data-icon="logo"></span><span>Echo</span></div>
+      <p id="homeHint" data-t="Drop a video or song anywhere"></p>
+      <div id="homeBtns">
+        <button id="openBig" class="primary"><span data-icon="folder"></span><span data-t="Open file"></span></button>
+      </div>
+      <h3 id="recentHead" data-t="Recent"></h3>
+      <div id="recent"></div>
+    </div>
+  </section>
 
-  <div id="empty">
-    <div class="logo">▶</div>
-    <p>Drop a video or song here</p>
-    <button id="openBig">Open file…</button>
-  </div>
+  <!-- Music: an audio file is playing -->
+  <section id="music">
+    <div id="musicBack"></div>
+    <div id="musicIn">
+      <div id="cover"><span data-icon="note"></span><img id="coverImg" alt=""></div>
+      <div id="musicText">
+        <div id="mTitle" dir="auto"></div>
+        <div id="mArtist" dir="auto"></div>
+        <div id="mAlbum" dir="auto"></div>
+        <div id="mPos"></div>
+      </div>
+    </div>
+  </section>
 
   <div id="top" class="chrome">
-    <span id="title"></span>
-    <button id="infoBtn" title="Engine info (I)">i</button>
+    <span id="title" dir="auto"></span>
   </div>
 
   <pre id="info" class="hidden"></pre>
+  <div id="toast" class="hidden"><span id="toastText"></span><button id="toastBtn" class="hidden"></button></div>
+  <div id="drop" class="hidden"><span data-icon="plus"></span><span data-t="Drop to play"></span></div>
 
   <div id="bar" class="chrome">
-    <div id="seek"><div id="buf"></div><div id="fill"></div><div id="knob"></div><div id="tip"></div></div>
+    <div id="seek"><div id="track"><div id="buf"></div><div id="fill"></div></div><div id="knob"></div><div id="tip"></div></div>
     <div class="row">
-      <button id="play" title="Play / pause (Space)">▶</button>
-      <span id="time">0:00 / 0:00</span>
-      <div class="grow"></div>
-      <select id="aud" title="Audio track"></select>
-      <select id="sub" title="Subtitles"></select>
-      <button id="loadSub" title="Load subtitle file">+CC</button>
-      <select id="spd" title="Speed">
-        <option>0.5</option><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option>
-      </select>
-      <button id="mute" title="Mute (M)">🔊</button>
-      <input id="vol" type="range" min="0" max="130" value="100">
-      <button id="open" title="Open (O)">📂</button>
-      <button id="fs" title="Full screen (F)">⛶</button>
+      <div class="left">
+        <button class="ic" id="prev" data-tt="Previous"><span data-icon="prev"></span></button>
+        <button class="ic play" id="play" data-tt="Play / pause"><span data-icon="play"></span></button>
+        <button class="ic" id="next" data-tt="Next"><span data-icon="next"></span></button>
+        <span id="time">0:00 <i>/ 0:00</i></span>
+      </div>
+      <div class="right">
+        <button class="ic" id="mute" data-tt="Mute"><span data-icon="vol"></span></button>
+        <input id="vol" type="range" min="0" max="130" value="100">
+        <button class="ic" id="audBtn" data-tt="Audio"><span data-icon="audio"></span></button>
+        <button class="ic" id="subBtn" data-tt="Subtitles"><span data-icon="subs"></span></button>
+        <button class="ic txt" id="spdBtn" data-tt="Speed">1×</button>
+        <button class="ic" id="setBtn" data-tt="Settings"><span data-icon="gear"></span></button>
+        <button class="ic" id="fs" data-tt="Full screen"><span data-icon="fs"></span></button>
+      </div>
     </div>
   </div>
+
+  <div id="menu" class="hidden"></div>
+
+  <script src="lang.js"></script>
   <script src="main.js"></script>
 </body>
 </html>
