@@ -149,6 +149,26 @@ body.hide-ui .chrome { opacity: 0; pointer-events: none; }
 #toastBtn { color: #8be9fd; font-weight: 500; padding: 3px 8px; border-radius: 7px; }
 #toastBtn:hover { background: rgba(139,233,253,.12); }
 
+/* update card: stays until the update is done or hidden, unlike the toast */
+#upd { position: fixed; z-index: 16; top: 18px; right: 18px; width: 320px; padding: 14px 16px 12px; border-radius: 14px;
+  background: rgba(20,23,51,.95); border: 1px solid #2b3160; box-shadow: 0 12px 34px rgba(0,0,0,.5); font-size: 13px; animation: pop .15s ease-out; }
+#upd .uhead { display: flex; align-items: center; gap: 8px; }
+#upd .uhead b { flex: 1; font-size: 14px; font-weight: 600; color: #eef0fb; }
+#updClose { width: 26px; height: 26px; border-radius: 7px; color: #7d83a8; display: grid; place-items: center; }
+#updClose:hover { background: #242a52; color: #eef0fb; }
+#updText { margin-top: 4px; color: #a4a9cc; line-height: 1.5; white-space: pre-line; max-height: 7.5em; overflow: hidden; }
+#upd.err #updText { color: #fca5a5; }
+#updBar { margin-top: 10px; height: 6px; border-radius: 3px; background: #2b3160; overflow: hidden; }
+#updBar i { display: block; height: 100%; width: 0; border-radius: 3px; background: linear-gradient(90deg, #22d3ee, #6366f1, #a855f7); transition: width .25s; }
+#updBar.busy i { width: 35% !important; animation: slide 1.1s ease-in-out infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+#upd .ubtns { display: flex; gap: 8px; margin-top: 12px; }
+#updMain { padding: 6px 14px; border-radius: 9px; font-weight: 500; color: #fff; background: linear-gradient(135deg, #22d3ee, #6366f1 55%, #a855f7 110%); }
+#updMain:hover { filter: brightness(1.1); }
+#updLog { padding: 6px 10px; border-radius: 9px; color: #a4a9cc; }
+#updLog:hover { background: #242a52; color: #eef0fb; }
+[dir=rtl] #upd { right: auto; left: 18px; }
+
 #info { position: fixed; z-index: 6; top: 56px; left: 18px; margin: 0; padding: 12px 14px; background: rgba(11,13,28,.85); border: 1px solid #2b3160;
   border-radius: 12px; font: 12px/1.5 Consolas, monospace; color: #8be9fd; pointer-events: none; direction: ltr; text-align: left; }
 

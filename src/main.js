@@ -319,40 +319,118 @@ $('setBtn').onclick = () => openMenu($('setBtn'), () => [
   { label: 'العربية', checked: EchoLang.lang === 'ar', run: () => setLang('ar') },
   { sep: 1 },
   { label: T('Engine info'), checked: !$('info').classList.contains('hidden'), run: toggleInfo },
-  { label: T('Check for updates'), run: () => checkUpdate(false) },
+  updateMenuItem(),
+  { label: T('Update log'), run: () => invoke('open_update_log') },
   { head: `Echo ${appVersion}` },
 ]);
 
 // ---- updates (GitHub releases, like Sahm) ---------------------------------------
+// update.rs sends every step as "update-state" and writes it to update.log. The card (#upd)
+// shows it and stays until the update is installed or the person hides it. Downloading
+// never closes Echo: installing is a separate button, so nothing stops mid-video.
 let appVersion = '';
 invoke('app_version').then((v) => { appVersion = v; });
-let updating = false;
+let upd = { stage: '' };
+let updHidden = false;                 // hidden by the person; shown again on the next stage
+let updSpeed = { t: 0, done: 0, rate: 0 };
 
-// quiet: the automatic check says nothing when there is no update or no internet.
+const MB = (b) => (b / 1048576).toFixed(1);
+function eta(sec) {
+  if (!isFinite(sec) || sec <= 0) return '';
+  return sec < 60 ? `${Math.ceil(sec)} ${T('sec left')}` : `${Math.ceil(sec / 60)} ${T('min left')}`;
+}
+
+function drawUpdate() {
+  const s = upd;
+  const card = $('upd');
+  const show = ['available', 'downloading', 'ready', 'installing', 'error'].includes(s.stage) && !updHidden;
+  card.classList.toggle('hidden', !show);
+  card.classList.toggle('err', s.stage === 'error');
+  if (!show) return;
+  const v = s.version ? ` ${s.version}` : '';
+  const bar = $('updBar'), fill = bar.querySelector('i');
+  let title = '', text = '', main = null;
+  bar.classList.add('hidden');
+  bar.classList.remove('busy');
+  if (s.stage === 'available') {
+    title = `${T('New version')}${v}`;
+    text = s.notes || '';
+    main = [T('Download'), startDownload];
+  } else if (s.stage === 'downloading') {
+    title = `${T('Downloading')}${v}`;
+    bar.classList.remove('hidden');
+    if (s.total) {
+      const pct = Math.floor((s.done / s.total) * 100);
+      fill.style.width = `${pct}%`;
+      const parts = [`${pct}%`, `${MB(s.done)} ${T('of')} ${MB(s.total)} MB`];
+      if (updSpeed.rate > 0) parts.push(`${Math.round(updSpeed.rate / 1024)} KB/s`, eta((s.total - s.done) / updSpeed.rate));
+      text = parts.filter(Boolean).join(' · ') + `\n${T('You can keep watching meanwhile.')}`;
+    } else {
+      bar.classList.add('busy');
+      text = T('Connecting…');
+    }
+  } else if (s.stage === 'ready') {
+    title = `${T('Ready to install')}${v}`;
+    text = T('Echo will close for a few seconds and reopen where you were.');
+    main = [T('Restart and install'), () => invoke('install_update').catch(() => {})];
+  } else if (s.stage === 'installing') {
+    title = `${T('Installing')}${v}`;
+    text = T('Echo will close for a few seconds and reopen where you were.');
+    bar.classList.remove('hidden');
+    bar.classList.add('busy');
+  } else if (s.stage === 'error') {
+    title = T('Update failed');
+    text = T(s.error || '');
+    main = [T('Try again'), startDownload];
+  }
+  $('updTitle').textContent = title;
+  $('updText').textContent = text;
+  $('updMain').classList.toggle('hidden', !main);
+  if (main) { $('updMain').textContent = main[0]; $('updMain').onclick = main[1]; }
+}
+
+function onUpdate(s) {
+  if (s.stage !== upd.stage) updHidden = false;           // every new step is shown
+  if (s.stage === 'downloading' && s.total) {
+    // Average since the first progress event; shown once there are 3 s of it.
+    const now = performance.now();
+    if (!updSpeed.t) { updSpeed.t = now; updSpeed.done = s.done; }
+    const secs = (now - updSpeed.t) / 1000;
+    updSpeed.rate = secs >= 3 ? (s.done - updSpeed.done) / secs : 0;
+  } else if (s.stage !== 'downloading') {
+    updSpeed = { t: 0, done: 0, rate: 0 };
+  }
+  upd = s;
+  if (s.stage === 'checking') toast(T('Checking for updates…'), null, null, 15000);
+  else if (s.stage === 'latest') toast(T('You have the latest version'), null, null, 2500);
+  else if (toastWasUpdate()) hideToast();
+  drawUpdate();
+}
+function toastWasUpdate() { return $('toastText').textContent === T('Checking for updates…'); }
+TA.event.listen('update-state', ({ payload }) => onUpdate(payload));
+invoke('update_state').then(onUpdate);
+
+function startDownload() {
+  invoke('download_update').catch(() => {});   // failures arrive as an "error" state
+}
 async function checkUpdate(quiet) {
-  if (updating) return;
-  if (!quiet) toast(T('Checking for updates…'));
-  try {
-    const info = await invoke('check_update');
-    if (info) toast(`${T('New version')} ${info.version}`, T('Update now'), installUpdate, 20000);
-    else if (!quiet) toast(T('You have the latest version'), null, null, 2500);
-  } catch (err) {
-    if (!quiet) toast(T(String(err)), null, null, 4000);
-  }
+  if (['downloading', 'installing'].includes(upd.stage)) { updHidden = false; drawUpdate(); return; }
+  if (upd.stage === 'ready' && !quiet) { updHidden = false; drawUpdate(); return; }
+  try { await invoke('check_update', { quiet }); } catch (_) { /* shown by the error state */ }
 }
-async function installUpdate() {
-  updating = true;
-  toast(T('Downloading update…'), null, null, 600000);
-  try {
-    await invoke('install_update');   // the installer closes Echo and opens the new one
-  } catch (err) {
-    updating = false;
-    toast(T(String(err)), null, null, 4000);
+function updateMenuItem() {
+  const v = upd.version || '';
+  if (upd.stage === 'downloading') {
+    const pct = upd.total ? ` ${Math.floor((upd.done / upd.total) * 100)}%` : '';
+    return { label: `${T('Downloading')} ${v}${pct}`, run: () => { updHidden = false; drawUpdate(); } };
   }
+  if (upd.stage === 'ready') return { label: `${T('Restart and install')} ${v}`, run: () => invoke('install_update').catch(() => {}) };
+  if (upd.stage === 'available') return { label: `${T('Download')} ${v}`, run: startDownload };
+  return { label: T('Check for updates'), run: () => checkUpdate(false) };
 }
-TA.event.listen('update-progress', ({ payload: { done, total } }) => {
-  if (total) $('toastText').textContent = `${T('Downloading update…')} ${Math.round((done / total) * 100)}%`;
-});
+$('updClose').innerHTML = icon('close');
+$('updClose').onclick = () => { updHidden = true; drawUpdate(); };
+$('updLog').onclick = () => invoke('open_update_log');
 setTimeout(() => checkUpdate(true), 8000);
 setInterval(() => checkUpdate(true), 6 * 3600 * 1000);
 

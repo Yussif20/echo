@@ -142,14 +142,30 @@ fn app_version(app: tauri::AppHandle) -> String {
     app.package_info().version.to_string()
 }
 
+/// quiet: the automatic check; it shows nothing unless there is an update.
 #[tauri::command]
-async fn check_update(app: tauri::AppHandle) -> Result<Option<update::UpdateInfo>, String> {
-    update::check(&app).await
+async fn check_update(app: tauri::AppHandle, quiet: bool) -> Result<Option<update::UpdateInfo>, String> {
+    update::check(&app, quiet).await
 }
 
 #[tauri::command]
-async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
-    update::install(app).await
+async fn download_update(app: tauri::AppHandle) -> Result<(), String> {
+    update::download(app).await
+}
+
+#[tauri::command]
+fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    update::install(app)
+}
+
+#[tauri::command]
+fn update_state(app: tauri::AppHandle) -> update::State {
+    update::last(&app)
+}
+
+#[tauri::command]
+fn open_update_log(app: tauri::AppHandle) -> Result<(), String> {
+    update::open_log(&app)
 }
 
 #[tauri::command]
@@ -180,8 +196,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![mpv_command, mpv_set, mpv_get, mpv_snapshot, open_files, cover_art, pick_file,
-            app_version, check_update, install_update])
+            app_version, check_update, download_update, install_update, update_state, open_update_log])
+        .manage(update::Pending(Default::default()))
+        .manage(update::Last(Default::default()))
         .setup(|app| {
+            update::log_start(app.handle());
             let win = app.get_webview_window("main").unwrap();
             let hwnd = win.hwnd()?.0 as isize;
             let data = app.path().app_data_dir()?;

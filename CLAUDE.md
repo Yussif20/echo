@@ -82,10 +82,15 @@ what was verified). That folder is throwaway.
   extension lists equal. `.ts` / `.mts` are left out on purpose (TypeScript).
 - **Updates.** Like Sahm: `latest.json` on the newest GitHub release, signed with
   `%USERPROFILE%\.tauri\echo.key` (keep a backup; without it installed copies refuse
-  updates). The page checks quietly 8 s after start and every 6 h, and shows a toast with
-  "Update now"; Settings has "Check for updates". `install_update` saves the resume point,
-  then the installer (passive) closes Echo and reopens it. Error texts from update.rs are
-  English sentences that the page passes through `T()`, so they need lang.js entries.
+  updates). Three steps, each started by the person: check (quietly 8 s after start and
+  every 6 h; Settings > Check for updates), download (Echo keeps playing; ~37 MB, which
+  took 4-5 min on this connection), then "Restart and install" (saves the resume point,
+  the installer closes Echo and reopens it). update.rs sends every step as `update-state`
+  (checking / latest / available / downloading / ready / installing / error) and writes it
+  to `%APPDATA%\com.yusif.echo\update.log` with speeds and full errors; Settings > Update log
+  opens it in Notepad. The page shows the steps in the update card (`#upd`), which stays
+  until the update is done or hidden, never in the toast (other toasts would replace it).
+  Error texts from update.rs are English sentences passed through `T()`: add them to lang.js.
 - **Subtitles.** `sub-auto=fuzzy` loads matching .srt / .ass next to the video; `slang`
   prefers Arabic then English. While the control bar shows, `liftSubs()` raises
   `sub-margin-y` so text subtitles are not hidden behind it (ASS lines with their own
