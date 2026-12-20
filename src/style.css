@@ -1,0 +1,48 @@
+/* Transparent page: mpv draws the video in a window underneath. */
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
+  font: 14px "Segoe UI", Tahoma, sans-serif; color: #eee; user-select: none; }
+body.idle-cursor { cursor: none; }
+button, select { font: inherit; color: #eee; background: rgba(255,255,255,.08);
+  border: 1px solid rgba(255,255,255,.15); border-radius: 6px; padding: 4px 9px; cursor: pointer; }
+button:hover, select:hover { background: rgba(255,255,255,.18); }
+select option { background: #222; }
+.hidden { display: none !important; }
+
+#empty { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 10px; background: #111; }
+#empty .logo { font-size: 64px; color: #f5a623; }
+#empty p { color: #aaa; margin: 0; }
+#empty button { padding: 8px 18px; background: #f5a623; color: #111; border: 0; font-weight: 600; }
+
+.chrome { position: fixed; left: 0; right: 0; transition: opacity .25s; }
+body.hide-ui .chrome { opacity: 0; pointer-events: none; }
+
+#top { top: 0; padding: 10px 14px 28px; display: flex; align-items: center;
+  background: linear-gradient(rgba(0,0,0,.7), transparent); }
+#title { flex: 1; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#infoBtn { width: 28px; padding: 2px; font-weight: 700; }
+
+#bar { bottom: 0; padding: 26px 14px 10px; background: linear-gradient(transparent, rgba(0,0,0,.8)); }
+.row { display: flex; align-items: center; gap: 8px; }
+.grow { flex: 1; }
+#time { font-variant-numeric: tabular-nums; color: #ccc; }
+#vol { width: 90px; accent-color: #f5a623; }
+
+#seek { position: relative; height: 18px; margin-bottom: 6px; cursor: pointer; }
+#seek::before, #buf, #fill { content: ""; position: absolute; left: 0; top: 7px; height: 4px; border-radius: 2px; }
+#seek::before { right: 0; background: rgba(255,255,255,.2); }
+#buf { background: rgba(255,255,255,.35); width: 0; }
+#fill { background: #f5a623; width: 0; }
+#knob { position: absolute; top: 3px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%;
+  background: #f5a623; left: 0; transform: scale(0); transition: transform .1s; }
+#seek:hover #knob { transform: scale(1); }
+#seek:hover::before, #seek:hover #fill, #seek:hover #buf { top: 6px; height: 6px; }
+#tip { position: absolute; bottom: 20px; padding: 2px 6px; background: rgba(0,0,0,.85); border-radius: 4px;
+  font-size: 12px; transform: translateX(-50%); display: none; }
+#seek:hover #tip { display: block; }
+
+#info { position: fixed; top: 52px; left: 14px; margin: 0; padding: 10px 12px; background: rgba(0,0,0,.75);
+  border-radius: 8px; font: 12px Consolas, monospace; color: #9f9; pointer-events: none; }
+
+#drop { position: fixed; inset: 12px; border: 3px dashed #f5a623; border-radius: 14px; display: flex;
+  align-items: center; justify-content: center; font-size: 28px; background: rgba(0,0,0,.6); z-index: 9; }

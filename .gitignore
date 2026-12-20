@@ -1,0 +1,7 @@
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+vendor/libmpv-2.dll
+test-media/*.mkv
+test-media/*.flac
+test-media/*.mp4

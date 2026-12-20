@@ -1,0 +1,262 @@
+mod mpv;
+
+use mpv::Mpv;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::{Emitter, Manager, State, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
+
+struct Player(Arc<Mpv>);
+
+/// Properties the page follows. Their index is the observe id.
+const WATCH: &[&str] = &[
+    "pause", "time-pos", "duration", "volume", "mute", "track-list", "media-title",
+    "hwdec-current", "video-params", "video-codec", "estimated-vf-fps", "frame-drop-count",
+    "decoder-frame-drop-count", "audio-params", "audio-codec-name", "sid", "aid",
+    "eof-reached", "idle-active", "speed", "sub-delay", "demuxer-cache-duration",
+];
+
+fn dll_path() -> PathBuf {
+    let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("libmpv-2.dll")));
+    match beside {
+        Some(p) if p.exists() => p,
+        _ => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../vendor/libmpv-2.dll")),
+    }
+}
+
+/// mpv draws in its own child window inside ours. The webview must stay above it,
+/// so push every mpv window to the bottom of the child z-order.
+#[cfg(windows)]
+fn push_mpv_down(parent: isize) -> usize {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> BOOL {
+        let mut buf = [0u16; 64];
+        let n = GetClassNameW(h, buf.as_mut_ptr(), 64) as usize;
+        if String::from_utf16_lossy(&buf[..n]) == "mpv" {
+            SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            *(lp as *mut usize) += 1;
+        }
+        1
+    }
+    let mut found = 0usize;
+    unsafe { EnumChildWindows(parent as HWND, Some(each), &mut found as *mut usize as LPARAM) };
+    found
+}
+
+fn push_mpv_down_soon(parent: isize) {
+    std::thread::spawn(move || {
+        for _ in 0..40 {
+            if push_mpv_down(parent) > 0 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        eprintln!("mpv child window not found");
+    });
+}
+
+#[tauri::command]
+fn mpv_command(p: State<Player>, args: Vec<String>) -> Result<(), String> {
+    p.0.command(&args)
+}
+
+#[tauri::command]
+fn mpv_set(p: State<Player>, name: String, value: String) -> Result<(), String> {
+    p.0.set(&name, &value)
+}
+
+#[tauri::command]
+fn mpv_get(p: State<Player>, name: String) -> Result<Value, String> {
+    p.0.get(&name)
+}
+
+/// Current value of every watched property, for a page that loads after mpv started.
+#[tauri::command]
+fn mpv_snapshot(p: State<Player>) -> Value {
+    let mut m = serde_json::Map::new();
+    for name in WATCH {
+        m.insert(name.to_string(), p.0.get(name).unwrap_or(Value::Null));
+    }
+    Value::Object(m)
+}
+
+const SUB_EXT: &[&str] = &["srt", "ass", "ssa", "vtt", "sub", "sup"];
+
+fn is_sub(p: &str) -> bool {
+    let ext = std::path::Path::new(p).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    SUB_EXT.contains(&ext.as_str())
+}
+
+/// Remember where the current video stopped (mpv's watch-later files), or forget it when
+/// it was watched to the end. Music is never resumed mid-song.
+fn save_resume(m: &Mpv) {
+    if m.get("idle-active").ok() == Some(Value::Bool(true)) {
+        return;
+    }
+    let num = |n: &str| m.get(n).ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let (pos, dur) = (num("time-pos"), num("duration"));
+    let eof = m.get("eof-reached").ok() == Some(Value::Bool(true));
+    let video = m.get("current-tracks/video/image").ok() == Some(Value::Bool(false));
+    let near_end = dur > 0.0 && (dur - pos < 20.0 || pos / dur > 0.95);
+    let cmd = if video && !eof && !near_end && pos > 10.0 { "write-watch-later-config" } else { "delete-watch-later-config" };
+    let _ = m.command(&[cmd.into()]);
+}
+
+/// Opens files the way every entry point should: Explorer "Open with", a second launch,
+/// drag and drop, the Open dialog. A lone subtitle file is added to what is playing.
+fn open_paths(m: &Mpv, paths: &[String]) {
+    let paths: Vec<&String> = paths.iter().filter(|p| !p.starts_with('-')).collect();
+    let (subs, media): (Vec<&String>, Vec<&String>) = paths.into_iter().partition(|p| is_sub(p));
+    if media.is_empty() {
+        for s in subs {
+            let _ = m.command(&["sub-add".into(), s.clone(), "select".into()]);
+        }
+        return;
+    }
+    save_resume(m);
+    for (i, p) in media.iter().enumerate() {
+        let mode = if i == 0 { "replace" } else { "append" };
+        let _ = m.command(&["loadfile".into(), (*p).clone(), mode.into()]);
+    }
+}
+
+#[tauri::command]
+fn open_files(p: State<Player>, paths: Vec<String>) {
+    open_paths(&p.0, &paths);
+}
+
+#[tauri::command]
+async fn pick_file(app: tauri::AppHandle, kind: String) -> Option<String> {
+    let d = app.dialog().file();
+    let d = if kind == "sub" {
+        d.add_filter("Subtitles", SUB_EXT)
+    } else {
+        d.add_filter("Media", &["mkv", "mp4", "avi", "mov", "webm", "ts", "m2ts", "wmv", "flv",
+            "mp3", "flac", "m4a", "ogg", "opus", "wav", "aac", "wma"])
+    };
+    d.blocking_pick_file().and_then(|f| f.into_path().ok()).map(|p| p.to_string_lossy().into_owned())
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        // Must be first: a second launch ("Open with" while Echo runs) hands its files here.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(p) = app.try_state::<Player>() {
+                open_paths(&p.0, &argv[1..]);
+            }
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![mpv_command, mpv_set, mpv_get, mpv_snapshot, open_files, pick_file])
+        .setup(|app| {
+            let win = app.get_webview_window("main").unwrap();
+            let hwnd = win.hwnd()?.0 as isize;
+            let data = app.path().app_data_dir()?;
+            let later = data.join("watch_later");
+            std::fs::create_dir_all(&later)?;
+            let opts: Vec<(&str, String)> = vec![
+                ("wid", hwnd.to_string()),
+                ("vo", "gpu-next".into()),
+                ("hwdec", "auto-safe".into()),
+                ("keep-open", "yes".into()),
+                ("idle", "yes".into()),
+                ("force-window", "yes".into()),
+                ("background-color", "#000000".into()),
+                ("input-default-bindings", "no".into()),
+                ("input-vo-keyboard", "no".into()),
+                ("input-cursor", "no".into()),
+                ("cursor-autohide", "no".into()),
+                ("osc", "no".into()),
+                ("osd-level", "0".into()),
+                ("sub-auto", "fuzzy".into()),
+                ("slang", "ar,ara,en,eng".into()),
+                ("watch-later-dir", later.to_string_lossy().into_owned()),
+                ("resume-playback", "yes".into()),
+                // Verbose log of the last run, for bug reports. Truncated at every start.
+                ("log-file", data.join("mpv.log").to_string_lossy().into_owned()),
+                ("terminal", "yes".into()),
+                ("msg-level", "all=warn".into()),
+            ];
+            let mpv = Arc::new(Mpv::new(&dll_path(), &opts).map_err(|e| e.to_string())?);
+            for (i, name) in WATCH.iter().enumerate() {
+                mpv.observe(i as u64, name);
+            }
+            push_mpv_down_soon(hwnd);
+
+            // Event pump: mpv -> page.
+            let ev_mpv = mpv.clone();
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                let e = ev_mpv.wait_event(-1.0);
+                unsafe {
+                    match e.event_id {
+                        mpv::EV_PROPERTY_CHANGE => {
+                            let p = &*(e.data as *const mpv::EventProperty);
+                            let v = if p.format == mpv::FMT_NODE {
+                                mpv::node_to_json(&*(p.data as *const mpv::Node))
+                            } else {
+                                Value::Null
+                            };
+                            let _ = handle.emit("mpv-prop", json!({ "name": mpv::cstr(p.name), "value": v }));
+                        }
+                        mpv::EV_FILE_LOADED => {
+                            push_mpv_down_soon(hwnd);
+                            let _ = handle.emit("mpv-event", json!({ "event": "file-loaded" }));
+                        }
+                        mpv::EV_START_FILE => {
+                            let _ = handle.emit("mpv-event", json!({ "event": "start-file" }));
+                        }
+                        mpv::EV_END_FILE => {
+                            let d = &*(e.data as *const mpv::EventEndFile);
+                            let _ = handle.emit("mpv-event", json!({ "event": "end-file", "reason": d.reason, "error": d.error }));
+                        }
+                        mpv::EV_LOG_MESSAGE => {
+                            let l = &*(e.data as *const mpv::EventLog);
+                            let _ = handle.emit("mpv-log", json!({
+                                "prefix": mpv::cstr(l.prefix), "level": mpv::cstr(l.level), "text": mpv::cstr(l.text)
+                            }));
+                        }
+                        mpv::EV_SHUTDOWN => break,
+                        _ => {}
+                    }
+                }
+            });
+
+            // Files given on the command line ("Open with").
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            open_paths(&mpv, &args);
+
+            // Save the resume point now and then, so a crash or power cut loses little.
+            let saver = mpv.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(15));
+                save_resume(&saver);
+            });
+            app.manage(Player(mpv));
+            Ok(())
+        })
+        .on_window_event(|w, e| {
+            if let WindowEvent::CloseRequested { .. } = e {
+                if let Some(p) = w.try_state::<Player>() {
+                    save_resume(&p.0);
+                    let _ = p.0.command(&["quit".into()]);
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, e| match e {
+            tauri::RunEvent::ExitRequested { code, .. } => eprintln!("[echo] exit requested, code {code:?}"),
+            tauri::RunEvent::WindowEvent { label, event: WindowEvent::CloseRequested { .. }, .. } => {
+                eprintln!("[echo] close requested: {label}")
+            }
+            tauri::RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => eprintln!("[echo] destroyed: {label}"),
+            _ => {}
+        });
+}

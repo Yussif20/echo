@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Echo</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="drop" class="hidden">Drop to play</div>
+
+  <div id="empty">
+    <div class="logo">▶</div>
+    <p>Drop a video or song here</p>
+    <button id="openBig">Open file…</button>
+  </div>
+
+  <div id="top" class="chrome">
+    <span id="title"></span>
+    <button id="infoBtn" title="Engine info (I)">i</button>
+  </div>
+
+  <pre id="info" class="hidden"></pre>
+
+  <div id="bar" class="chrome">
+    <div id="seek"><div id="buf"></div><div id="fill"></div><div id="knob"></div><div id="tip"></div></div>
+    <div class="row">
+      <button id="play" title="Play / pause (Space)">▶</button>
+      <span id="time">0:00 / 0:00</span>
+      <div class="grow"></div>
+      <select id="aud" title="Audio track"></select>
+      <select id="sub" title="Subtitles"></select>
+      <button id="loadSub" title="Load subtitle file">+CC</button>
+      <select id="spd" title="Speed">
+        <option>0.5</option><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option>
+      </select>
+      <button id="mute" title="Mute (M)">🔊</button>
+      <input id="vol" type="range" min="0" max="130" value="100">
+      <button id="open" title="Open (O)">📂</button>
+      <button id="fs" title="Full screen (F)">⛶</button>
+    </div>
+  </div>
+  <script src="main.js"></script>
+</body>
+</html>
