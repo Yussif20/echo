@@ -52,9 +52,24 @@ what was verified). That folder is throwaway.
   current file first; a drop of only subtitle files adds them to what is playing.
 - **Resume.** mpv's watch-later files in `%APPDATA%\com.yusif.echo\watch_later`
   (`resume-playback=yes`, `watch-later-options` limited to position, tracks and delays so
-  volume, subtitle size and repeat stay global). `save_resume()` writes one for a video stopped after 10 s and
-  before its last 20 s / 5 %, and deletes it otherwise (finished, or music: songs never resume
-  mid-way). Runs on close, before opening another file, and every 15 s (crash safety).
+  volume, subtitle size and repeat stay global). `save_resume()` writes one for a file stopped
+  after 10 s and before its end (video: last 5 %, 20 s to 3 min; audio: last 15 s), and
+  deletes it otherwise. Videos and audio each follow a setting (`set_prefs`: video on/off,
+  audio always / long (20 min+) / never; default: both on, because long MP3 talks are the
+  main use). Runs on close, before opening another file, and every 15 s (crash safety).
+  `forget_resume` empties the folder.
+- **Settings.** `echo.settings` in localStorage (`DEFAULTS` in main.js); `setPref` saves and
+  `applyPref` pushes a value to mpv or Rust. The settings view (`#settings`, opened from the
+  gear on home or "All settings…" in the player's menu) is built from `settingsGroups()`:
+  rows are a switch, a choice (segmented buttons) or a button. A new setting = a key in
+  `DEFAULTS`, a case in `applyPref` if mpv needs it, a row, and its Arabic in lang.js.
+  "When Echo opens: Last file" opens the newest recent entry paused (`open_files` with
+  `paused`, a per-file `pause=yes`) unless Echo was started with files (`launched_with_files`).
+- **Closing.** `shut_down()` saves the resume point, drops `force-window`, stops and quits
+  mpv. The process still does not end by itself after the window closes (even idle; not
+  seen when started from the Claude Bash sandbox, where media controls cannot attach), so
+  `exit_watchdog()` ends it 1.5 s after `ExitRequested`. Without it an invisible Echo stays
+  running and the single-instance plugin hands every later "Open with" to it.
 - **Modes.** `drawMode()` in main.js sets `body.mode-home | mode-video | mode-music`:
   home when mpv is idle, video when `current-tracks/video` is a real video, music otherwise.
   `audio-display=no` stops mpv from showing cover art as a video; the music view (opaque)
@@ -63,8 +78,8 @@ what was verified). That folder is throwaway.
 - **Playlists.** `autocreate-playlist=same`: opening one file queues the other files of the
   same kind in its folder, so Next / Previous and the end of an episode move along the folder.
 - **Recent** (home screen): localStorage `echo.recent` (path, kind, title, artist, pos, dur),
-  written on file-loaded and every 5 s of playback. Other settings: `echo.lang`, `echo.loop`,
-  `echo.subScale`.
+  written on file-loaded and every 5 s of playback. Other stored values: `echo.lang`,
+  `echo.loop`, `echo.subScale`, `echo.volume`.
 - **Language.** Every on-screen text is `T('English text')` in JS or `data-t` / `data-tt` in
   HTML, with an entry in the table in lang.js (Egyptian Arabic, like Sahm). Arabic sets
   `dir=rtl` on `<html>`; the control bar and the info panel stay left-to-right on purpose
@@ -118,6 +133,10 @@ what was verified). That folder is throwaway.
     .\release.ps1                     bump version in tauri.conf.json + Cargo.toml, write
                                       release-notes.md, then build + sign + publish to GitHub
 
+Testing next to an installed Echo: the single-instance plugin hands a second launch's files
+to the running copy. Build a test copy with its own identifier (and so its own data folder):
+`TAURI_CONFIG='{"identifier":"com.yusif.echo.test"}' CARGO_TARGET_DIR=target-test cargo build`.
+
 Installing from a Claude desktop session: run the installer through the Terminal panel
 (run_in_terminal), not the Bash tool. Bash runs inside the Claude app's package, so an
 install from there lands in its private copy of %LOCALAPPDATA% / HKCU that Explorer never
@@ -149,6 +168,7 @@ event.listen and getCurrentWindow as no-ops) and serve it on 127.0.0.1.
 ## Known gaps
 
 - No library (scanning folders), no playlist panel, no shuffle, no equalizer yet.
+- Find what keeps the process alive on exit (see Closing) and drop the watchdog.
 - Not tried: multi-monitor / DPI moves, HDR output, sleep / resume.
 - No tray or phone remote yet.
 - The GitHub repo is private, so updates cannot be downloaded until it is made public

@@ -13,7 +13,7 @@ let seeking = false;
 
 const cmd = (...args) => invoke('mpv_command', { args: args.map(String) }).catch((e) => console.warn(e));
 const set = (name, value) => invoke('mpv_set', { name, value: String(value) }).catch((e) => console.warn(e));
-const openFiles = (paths) => paths && paths.length && invoke('open_files', { paths });
+const openFiles = (paths, paused) => paths && paths.length && invoke('open_files', { paths, paused: !!paused });
 async function openDialog() { const p = await invoke('pick_file', { kind: 'media' }); if (p) openFiles([p]); }
 
 // ---- icons ------------------------------------------------------------------
@@ -36,6 +36,7 @@ const ICONS = {
   close: 'M18.3 5.7 16.9 4.3 12 9.2 7.1 4.3 5.7 5.7 10.6 12l-4.9 4.9 1.4 1.4 4.9-4.9 4.9 4.9 1.4-1.4-4.9-4.9z',
   plus: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z',
   minus: 'M5 11h14v2H5z',
+  back: 'M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z',
 };
 function icon(name) {
   if (name === 'logo') {   // same drawing as assets/icon.svg, without the tile
@@ -62,6 +63,43 @@ function meta(key) {
   for (const k of Object.keys(m)) if (k.toLowerCase() === key) return m[k];
   return '';
 }
+
+// ---- settings (localStorage echo.settings; the settings view is further down) ----------
+const SET_KEY = 'echo.settings';
+const DEFAULTS = {
+  resumeVideo: true,        // reopen a video where it stopped
+  resumeAudio: 'always',    // always | long (20 min+: talks, audiobooks) | never
+  startup: 'home',          // home | last (open the last file, paused, when Echo starts)
+  autoNext: true,           // queue the other files of the folder (autocreate-playlist)
+  seekStep: 5,              // arrow keys, seconds (Shift = 1 min)
+  rememberVolume: true,
+  hideDelay: 2.5,           // seconds before the controls hide over a video
+  subAuto: true,            // load matching subtitle files next to the video
+  subLang: 'ar',            // ar | en: which subtitle language is picked first
+  hwdec: true,              // hardware decoding
+  autoUpdate: true,         // check for updates by itself
+};
+const prefs = Object.assign({}, DEFAULTS, (() => {
+  try { return JSON.parse(localStorage.getItem(SET_KEY)) || {}; } catch { return {}; }
+})());
+function setPref(k, v) {
+  prefs[k] = v;
+  localStorage.setItem(SET_KEY, JSON.stringify(prefs));
+  applyPref(k);
+}
+// Pushes one setting to mpv / Rust. mpv options set here take effect from the next file.
+function applyPref(k) {
+  switch (k) {
+    case 'resumeVideo': case 'resumeAudio':
+      invoke('set_prefs', { resumeVideo: prefs.resumeVideo, resumeAudio: prefs.resumeAudio }).catch(() => {});
+      break;
+    case 'autoNext': set('autocreate-playlist', prefs.autoNext ? 'same' : 'no'); break;
+    case 'subAuto': set('sub-auto', prefs.subAuto ? 'fuzzy' : 'no'); break;
+    case 'subLang': set('slang', prefs.subLang === 'en' ? 'en,eng,ar,ara' : 'ar,ara,en,eng'); break;
+    case 'hwdec': set('hwdec', prefs.hwdec ? 'auto-safe' : 'no'); break;
+  }
+}
+['resumeVideo', 'autoNext', 'subAuto', 'subLang', 'hwdec'].forEach(applyPref);
 
 let toastTimer = null;
 function toast(text, btn, onBtn, ms = 1400) {
@@ -107,7 +145,7 @@ function onEvent(e) {
     // mpv has already jumped to the saved position when the file is loaded.
     setTimeout(() => {
       const pos = st['time-pos'] || 0;
-      if (pos > 3 && mode === 'video') toast(`${T('Resumed at')} ${fmt(pos)}`, T('Start over'), () => cmd('seek', 0, 'absolute'), 6000);
+      if (pos > 3 && mode !== 'home') toast(`${T('Resumed at')} ${fmt(pos)}`, T('Start over'), () => cmd('seek', 0, 'absolute'), 6000);
       remember();
     }, 400);
   } else if (e.event === 'end-file' && e.reason === 4) {   // MPV_END_FILE_REASON_ERROR
@@ -203,11 +241,19 @@ function rememberPos() {
   if (r) { r.pos = st['time-pos'] || 0; r.dur = st.duration || 0; saveRecent(list); }
 }
 
+// Same rules as save_resume in lib.rs, so the bar shows only where Echo will really resume.
+function resumable(r) {
+  if (!(r.dur > 0 && r.pos > 10)) return false;
+  if (r.kind === 'video') return prefs.resumeVideo && r.dur - r.pos > Math.min(180, Math.max(20, r.dur * 0.05));
+  const ok = prefs.resumeAudio === 'always' || (prefs.resumeAudio === 'long' && r.dur >= 1200);
+  return ok && r.dur - r.pos > 15;
+}
+
 function drawRecent() {
   const list = loadRecent().slice(0, 10);
   $('recentHead').classList.toggle('hidden', !list.length);
   $('recent').innerHTML = list.map((r, i) => {
-    const pct = r.kind === 'video' && r.dur > 0 && r.pos > 10 && r.dur - r.pos > 20 ? (r.pos / r.dur) * 100 : 0;
+    const pct = resumable(r) ? (r.pos / r.dur) * 100 : 0;
     // <bdi> keeps an Arabic artist and a left-to-right Windows path each in their own order.
     const sub = (r.kind === 'music' && r.artist ? `<bdi>${esc(r.artist)}</bdi> · ` : '') + `<bdi dir="ltr">${esc(dirName(r.path))}</bdi>`;
     return `<div class="rec ${r.kind}" data-i="${i}">
@@ -311,6 +357,8 @@ function setLoop(m) {
 }
 setLoop(loopMode);
 $('setBtn').onclick = () => openMenu($('setBtn'), () => [
+  { label: T('All settings…'), run: openSettings },
+  { sep: 1 },
   { head: T('Repeat') },
   ...[['off', 'Repeat off'], ['one', 'Repeat one'], ['all', 'Repeat all']].map(([k, l]) => ({ label: T(l), checked: loopMode === k, run: () => setLoop(k), keep: 1 })),
   { sep: 1 },
@@ -431,8 +479,8 @@ function updateMenuItem() {
 $('updClose').innerHTML = icon('close');
 $('updClose').onclick = () => { updHidden = true; drawUpdate(); };
 $('updLog').onclick = () => invoke('open_update_log');
-setTimeout(() => checkUpdate(true), 8000);
-setInterval(() => checkUpdate(true), 6 * 3600 * 1000);
+setTimeout(() => prefs.autoUpdate && checkUpdate(true), 8000);
+setInterval(() => prefs.autoUpdate && checkUpdate(true), 6 * 3600 * 1000);
 
 let subScale = +(localStorage.getItem('echo.subScale') || 1);
 function setSubScale(v) {
@@ -452,6 +500,7 @@ function setLang(l) {
   EchoLang.apply();
   drawMusic();
   if (mode === 'home') drawRecent();
+  if (settingsOpen()) drawSettings();
 }
 
 // ---- info panel -------------------------------------------------------------------
@@ -477,7 +526,16 @@ $('prev').onclick = () => cmd('playlist-prev');
 $('next').onclick = () => cmd('playlist-next');
 $('openBig').onclick = openDialog;
 $('mute').onclick = () => cmd('cycle', 'mute');
-$('vol').oninput = (e) => { set('volume', e.target.value); if (st.mute) set('mute', 'no'); };
+$('vol').oninput = (e) => { set('volume', e.target.value); if (st.mute) set('mute', 'no'); saveVolumeSoon(); };
+
+// The volume is saved only when the person changes it here (slider, wheel, keys), so mpv's
+// own start value never overwrites the saved one.
+let volTimer = null;
+function saveVolumeSoon() {
+  clearTimeout(volTimer);
+  volTimer = setTimeout(() => { if (st.volume != null) localStorage.setItem('echo.volume', Math.round(st.volume)); }, 300);
+}
+if (prefs.rememberVolume && localStorage.getItem('echo.volume') != null) set('volume', +localStorage.getItem('echo.volume'));
 
 async function setFs(on) {   // a transparent window keeps its title bar unless decorations go too
   if (on) { await win.setDecorations(false); await win.setFullscreen(true); }
@@ -508,7 +566,7 @@ seekEl.addEventListener('pointerup', (e) => {
 
 // Click on the picture = pause, double click = full screen.
 let clickTimer = null;
-const onPicture = (e) => mode === 'video' && !e.target.closest('.chrome, #menu, #toast');
+const onPicture = (e) => mode === 'video' && !settingsOpen() && !e.target.closest('.chrome, #menu, #toast');
 document.addEventListener('click', (e) => {
   if (!onPicture(e)) return;
   clearTimeout(clickTimer);
@@ -516,12 +574,13 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('dblclick', (e) => { if (!onPicture(e)) return; clearTimeout(clickTimer); toggleFs(); });
 document.addEventListener('wheel', (e) => {
-  if (mode === 'home' || e.target.closest('#menu')) return;
+  if (mode === 'home' || settingsOpen() || e.target.closest('#menu')) return;
   cmd('add', 'volume', e.deltaY < 0 ? 5 : -5);
+  saveVolumeSoon();
   setTimeout(() => toast(`${T('Volume')} ${Math.round(st.volume)}%`), 60);
 }, { passive: true });
 
-function stepVolume(d) { cmd('add', 'volume', d); setTimeout(() => toast(`${T('Volume')} ${Math.round(st.volume)}%`), 60); }
+function stepVolume(d) { cmd('add', 'volume', d); saveVolumeSoon(); setTimeout(() => toast(`${T('Volume')} ${Math.round(st.volume)}%`), 60); }
 function stepSpeed(d) {
   const s = Math.min(4, Math.max(0.25, Math.round(((st.speed || 1) + d) * 100) / 100));
   set('speed', s); toast(`${T('Speed')} ${s}×`);
@@ -536,10 +595,11 @@ document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.altKey || e.metaKey) return;
   const k = e.key;
   if (k === 'Escape' && menuFor) { closeMenu(); return; }
+  if (settingsOpen()) { if (k === 'Escape') closeSettings(); return; }
   if (mode === 'home') { if (k === 'o') openDialog(); return; }
   if (k === ' ' || k === 'k') cmd('cycle', 'pause');
-  else if (k === 'ArrowRight') cmd('seek', e.shiftKey ? 60 : 5);
-  else if (k === 'ArrowLeft') cmd('seek', e.shiftKey ? -60 : -5);
+  else if (k === 'ArrowRight') cmd('seek', e.shiftKey ? 60 : prefs.seekStep);
+  else if (k === 'ArrowLeft') cmd('seek', e.shiftKey ? -60 : -prefs.seekStep);
   else if (k === 'ArrowUp') stepVolume(5);
   else if (k === 'ArrowDown') stepVolume(-5);
   else if (k === 'f' || k === 'Enter') toggleFs();
@@ -578,10 +638,10 @@ function wake() {
   clearTimeout(hideTimer);
   if (mode !== 'video') return;
   hideTimer = setTimeout(() => {
-    if (st.pause || menuFor || document.querySelector('.chrome:hover')) return wake();
+    if (st.pause || menuFor || settingsOpen() || document.querySelector('.chrome:hover')) return wake();
     document.body.classList.add('hide-ui', 'idle-cursor');
     liftSubs(false);
-  }, 2500);
+  }, prefs.hideDelay * 1000);
 }
 document.addEventListener('mousemove', wake);
 window.addEventListener('resize', () => { const s = uiShown; uiShown = null; liftSubs(s); closeMenu(); });
@@ -593,6 +653,130 @@ TA.event.listen('tauri://drag-drop', ({ payload }) => {
   $('drop').classList.add('hidden');
   openFiles(payload.paths);   // Rust adds a lone subtitle to what is playing
 });
+
+// ---- settings view ----------------------------------------------------------------------------
+// Built from the list in settingsGroups(); every row is a switch, a choice (segmented buttons)
+// or a button. Changes apply at once and are saved by setPref.
+const settingsOpen = () => !$('settings').classList.contains('hidden');
+function openSettings() {
+  closeMenu();
+  drawSettings();
+  $('settings').classList.remove('hidden');
+  $('settings').scrollTop = 0;
+  wake();
+}
+function closeSettings() {
+  $('settings').classList.add('hidden');
+  if (mode === 'home') drawRecent();
+}
+$('homeSet').onclick = openSettings;
+$('setClose').onclick = closeSettings;
+
+const toggle = (key) => ({ type: 'switch', on: () => !!prefs[key], set: (v) => setPref(key, v) });
+const choice = (key, opts) => ({ type: 'seg', opts, value: () => prefs[key], set: (v) => setPref(key, v) });
+
+function settingsGroups() {
+  return [
+    { head: T('Resume'), rows: [
+      { label: T('Continue videos where I stopped'), hint: T('Reopening a video starts from the same spot.'), ...toggle('resumeVideo') },
+      { label: T('Continue audio where I stopped'), hint: T('For MP3s, talks and audiobooks. "Long only" skips songs under 20 minutes.'),
+        ...choice('resumeAudio', [['always', T('Always')], ['long', T('Long only')], ['never', T('Never')]]) },
+      { label: T('When Echo opens'), hint: T('"Last file" opens what you played last, paused at the same spot.'),
+        ...choice('startup', [['home', T('Home')], ['last', T('Last file')]]) },
+      { label: T('Forget all resume points'), hint: T('Every file will start from the beginning next time.'),
+        type: 'btn', text: T('Forget'), danger: 1, run: forgetResume },
+    ] },
+    { head: T('Playback'), rows: [
+      { label: T('Play the next file in the folder'), hint: T('When a file ends, go on to the next one in the same folder.'), ...toggle('autoNext') },
+      { label: T('Repeat'), type: 'seg', value: () => loopMode, set: setLoop,
+        opts: [['off', T('Off')], ['one', T('One')], ['all', T('All')]] },
+      { label: T('Arrow keys jump'), hint: T('Shift + arrow always jumps 1 minute.'),
+        ...choice('seekStep', [5, 10, 15, 30].map((n) => [n, `${n} ${T('s')}`])) },
+      { label: T('Remember volume'), hint: T('Start at the volume you used last.'), ...toggle('rememberVolume') },
+      { label: T('Hardware decoding'), hint: T('Uses the graphics card; turn off if a video shows green blocks or flickers.'), ...toggle('hwdec') },
+    ] },
+    { head: T('Subtitles'), rows: [
+      { label: T('Load subtitle files automatically'), hint: T('Picks up .srt / .ass files next to the video.'), ...toggle('subAuto') },
+      { label: T('Preferred subtitle language'), ...choice('subLang', [['ar', 'العربية'], ['en', 'English']]) },
+      { label: T('Subtitle size'), type: 'seg', value: () => Math.round(subScale * 100), set: (v) => setSubScale(v / 100),
+        opts: [80, 100, 120, 150, 200].map((n) => [n, `${n}%`]) },
+    ] },
+    { head: T('Interface'), rows: [
+      { label: T('Language'), type: 'seg', value: () => EchoLang.lang, set: setLang, opts: [['en', 'English'], ['ar', 'العربية']] },
+      { label: T('Hide controls after'), hint: T('Over a playing video, when the mouse stops.'),
+        ...choice('hideDelay', [[1.5, '1.5 ' + T('s')], [2.5, '2.5 ' + T('s')], [5, '5 ' + T('s')]]) },
+      { label: T('Engine info'), hint: T('Codec, decoder and dropped frames, over the video (key I).'),
+        type: 'switch', on: () => !$('info').classList.contains('hidden'), set: () => toggleInfo() },
+      { label: T('Clear the recent list'), type: 'btn', text: T('Clear'), danger: 1, run: () => {
+        saveRecent([]); drawRecent(); toast(T('Recent list cleared'));
+      } },
+    ] },
+    { head: T('Updates'), rows: [
+      { label: T('Check for updates automatically'), hint: T('Echo never installs anything without asking.'), ...toggle('autoUpdate') },
+      { label: `${T('Version')} ${appVersion}`, type: 'btn', text: updateMenuItem().label, run: () => updateMenuItem().run() },
+      { label: T('Update log'), type: 'btn', text: T('Open log'), run: () => invoke('open_update_log') },
+    ] },
+  ];
+}
+
+function drawSettings() {
+  const body = $('setBody');
+  body.innerHTML = '';
+  for (const g of settingsGroups()) {
+    const sec = document.createElement('div');
+    sec.className = 'sgroup';
+    sec.innerHTML = `<h3>${esc(g.head)}</h3><div class="scard"></div>`;
+    const card = sec.querySelector('.scard');
+    for (const r of g.rows) {
+      const row = document.createElement('div');
+      row.className = 'srow';
+      row.innerHTML = `<div class="stext"><div class="slabel">${esc(r.label)}</div>${r.hint ? `<div class="shint">${esc(r.hint)}</div>` : ''}</div>`;
+      let ctl;
+      if (r.type === 'switch') {
+        ctl = document.createElement('button');
+        ctl.className = 'switch' + (r.on() ? ' on' : '');
+        ctl.setAttribute('role', 'switch');
+        ctl.setAttribute('aria-checked', r.on());
+        row.style.cursor = 'pointer';
+        row.onclick = () => { r.set(!r.on()); drawSettings(); };
+      } else if (r.type === 'seg') {
+        ctl = document.createElement('div');
+        ctl.className = 'seg';
+        for (const [v, text] of r.opts) {
+          const b = document.createElement('button');
+          b.textContent = text;
+          if (String(r.value()) === String(v)) b.className = 'on';
+          b.onclick = () => { r.set(v); drawSettings(); };
+          ctl.appendChild(b);
+        }
+      } else {
+        ctl = document.createElement('button');
+        ctl.className = 'sbtn' + (r.danger ? ' danger' : '');
+        ctl.textContent = r.text;
+        ctl.onclick = () => { r.run(); setTimeout(drawSettings, 100); };
+      }
+      row.appendChild(ctl);
+      card.appendChild(row);
+    }
+    body.appendChild(sec);
+  }
+}
+
+async function forgetResume() {
+  const n = await invoke('forget_resume').catch(() => 0);
+  saveRecent(loadRecent().map((r) => ({ ...r, pos: 0 })));
+  toast(`${T('Resume points forgotten')}: ${n}`);
+}
+
+// "When Echo opens: Last file". Skipped when Echo was opened with a file ("Open with").
+async function startupOpen() {
+  invoke('set_prefs', { resumeVideo: prefs.resumeVideo, resumeAudio: prefs.resumeAudio }).catch(() => {});
+  if (prefs.startup !== 'last') return;
+  if (await invoke('launched_with_files').catch(() => true)) return;
+  const last = loadRecent()[0];
+  if (last && (st['idle-active'] ?? true)) openFiles([last.path], true);
+}
+startupOpen();
 
 EchoLang.apply();
 drawRecent();

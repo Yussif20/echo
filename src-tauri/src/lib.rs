@@ -6,11 +6,22 @@ mod update;
 use mpv::Mpv;
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 use tauri::{Emitter, Manager, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 struct Player(Arc<Mpv>);
+
+/// Where the watch-later files live, and whether Echo was started with files to play.
+struct Paths { watch_later: PathBuf, launched_with_files: bool }
+
+/// Resume choices from the page's settings (set_prefs). Read by save_resume, which also runs
+/// on a timer thread, hence atomics. Defaults match the page's defaults.
+static RESUME_VIDEO: AtomicBool = AtomicBool::new(true);
+/// 0 = every audio file, 1 = only long ones (talks, audiobooks: 20 min+), 2 = never.
+static RESUME_AUDIO: AtomicU8 = AtomicU8::new(0);
+const LONG_AUDIO_SECS: f64 = 20.0 * 60.0;
 
 /// Properties the page follows. Their index is the observe id.
 const WATCH: &[&str] = &[
@@ -93,8 +104,8 @@ fn is_sub(p: &str) -> bool {
     SUB_EXT.contains(&ext.as_str())
 }
 
-/// Remember where the current video stopped (mpv's watch-later files), or forget it when
-/// it was watched to the end. Music is never resumed mid-song.
+/// Remember where the current file stopped (mpv's watch-later files), or forget it when it
+/// was played to the end or the settings say not to resume this kind of file.
 fn save_resume(m: &Mpv) {
     if m.get("idle-active").ok() == Some(Value::Bool(true)) {
         return;
@@ -102,15 +113,34 @@ fn save_resume(m: &Mpv) {
     let num = |n: &str| m.get(n).ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
     let (pos, dur) = (num("time-pos"), num("duration"));
     let eof = m.get("eof-reached").ok() == Some(Value::Bool(true));
+    // A real video track (not a song's cover picture).
     let video = m.get("current-tracks/video/image").ok() == Some(Value::Bool(false));
-    let near_end = dur > 0.0 && (dur - pos < 20.0 || pos / dur > 0.95);
-    let cmd = if video && !eof && !near_end && pos > 10.0 { "write-watch-later-config" } else { "delete-watch-later-config" };
+    let wanted = if video {
+        RESUME_VIDEO.load(Ordering::Relaxed)
+    } else {
+        match RESUME_AUDIO.load(Ordering::Relaxed) {
+            0 => true,
+            1 => dur >= LONG_AUDIO_SECS,
+            _ => false,
+        }
+    };
+    // Close to the end counts as finished: the credits of a video (5 %, at most 3 min),
+    // the last seconds of a song or talk.
+    let tail = if video { (dur * 0.05).clamp(20.0, 180.0) } else { 15.0 };
+    let near_end = dur > 0.0 && dur - pos < tail;
+    let keep = wanted && !eof && !near_end && pos > 10.0;
+    let cmd = if keep { "write-watch-later-config" } else { "delete-watch-later-config" };
     let _ = m.command(&[cmd.into()]);
 }
 
 /// Opens files the way every entry point should: Explorer "Open with", a second launch,
 /// drag and drop, the Open dialog. A lone subtitle file is added to what is playing.
 fn open_paths(m: &Mpv, paths: &[String]) {
+    open_paths_ex(m, paths, false);
+}
+
+/// paused: start the first file paused (the "continue where I left off" start-up).
+fn open_paths_ex(m: &Mpv, paths: &[String], paused: bool) {
     let paths: Vec<&String> = paths.iter().filter(|p| !p.starts_with('-')).collect();
     let (subs, media): (Vec<&String>, Vec<&String>) = paths.into_iter().partition(|p| is_sub(p));
     if media.is_empty() {
@@ -121,14 +151,47 @@ fn open_paths(m: &Mpv, paths: &[String]) {
     }
     save_resume(m);
     for (i, p) in media.iter().enumerate() {
-        let mode = if i == 0 { "replace" } else { "append" };
-        let _ = m.command(&["loadfile".into(), (*p).clone(), mode.into()]);
+        let mut args = vec!["loadfile".to_string(), (*p).clone(), if i == 0 { "replace" } else { "append" }.into()];
+        if i == 0 && paused {
+            // Per-file option: only this file starts paused, the next ones play as usual.
+            args.extend(["-1".into(), "pause=yes".into()]);
+        }
+        let _ = m.command(&args);
     }
 }
 
 #[tauri::command]
-fn open_files(p: State<Player>, paths: Vec<String>) {
-    open_paths(&p.0, &paths);
+fn open_files(p: State<Player>, paths: Vec<String>, paused: Option<bool>) {
+    open_paths_ex(&p.0, &paths, paused.unwrap_or(false));
+}
+
+/// The page's resume settings. resume_audio: "always" | "long" | "never".
+#[tauri::command]
+fn set_prefs(resume_video: bool, resume_audio: String) {
+    RESUME_VIDEO.store(resume_video, Ordering::Relaxed);
+    let a = match resume_audio.as_str() { "long" => 1, "never" => 2, _ => 0 };
+    RESUME_AUDIO.store(a, Ordering::Relaxed);
+}
+
+/// True when Echo was started with files ("Open with"): then the page must not open the
+/// last file on top of them.
+#[tauri::command]
+fn launched_with_files(paths: State<Paths>) -> bool {
+    paths.launched_with_files
+}
+
+/// Settings > Forget all resume points. Returns how many files were removed.
+#[tauri::command]
+fn forget_resume(paths: State<Paths>) -> usize {
+    let mut n = 0;
+    if let Ok(dir) = std::fs::read_dir(&paths.watch_later) {
+        for e in dir.flatten() {
+            if e.path().is_file() && std::fs::remove_file(e.path()).is_ok() {
+                n += 1;
+            }
+        }
+    }
+    n
 }
 
 /// Cover picture of a music file as a data: URL (tags first, then cover.jpg & co).
@@ -180,6 +243,47 @@ async fn pick_file(app: tauri::AppHandle, kind: String) -> Option<String> {
     d.blocking_pick_file().and_then(|f| f.into_path().ok()).map(|p| p.to_string_lossy().into_owned())
 }
 
+/// Closing: save the resume point, then stop playback and wait (up to 2 s) until mpv is
+/// idle and its video output (GPU) is closed, before the process exits. Quitting with a
+/// video still on screen left Echo running without a window, and a later "Open with" was
+/// handed to that invisible copy.
+fn shut_down(m: &Mpv) {
+    save_resume(m);
+    CLOSING.store(true, Ordering::Relaxed);
+    // force-window keeps mpv's video window (and its GPU device) alive while idle; drop it
+    // so stopping really closes the video output.
+    let _ = m.set("force-window", "no");
+    let _ = m.command(&["stop".into()]);
+    for _ in 0..40 {
+        if m.get("idle-active").ok() == Some(Value::Bool(true)) && m.get("vo-configured").ok() != Some(Value::Bool(true)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let _ = m.command(&["quit".into()]);
+}
+
+/// Set once closing starts: the 15 s saver must not touch the stopped player.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
+/// Safety net: something on exit (seen even with nothing playing; the Windows media controls
+/// are the suspect) keeps the process alive without a window, and the single-instance
+/// plugin would then hand every later "Open with" to that invisible copy. End the process
+/// 1.5 s after the exit; resume points are written before the window closes.
+fn exit_watchdog() {
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        eprintln!("[echo] still running 1.5 s after exit; ending the process");
+        #[cfg(windows)]
+        unsafe {
+            use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+            TerminateProcess(GetCurrentProcess(), 0);
+        }
+        #[cfg(not(windows))]
+        std::process::exit(0);
+    });
+}
+
 pub fn run() {
     tauri::Builder::default()
         // Must be first: a second launch ("Open with" while Echo runs) hands its files here.
@@ -196,7 +300,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![mpv_command, mpv_set, mpv_get, mpv_snapshot, open_files, cover_art, pick_file,
-            app_version, check_update, download_update, install_update, update_state, open_update_log])
+            set_prefs, launched_with_files, forget_resume, app_version, check_update, download_update, install_update, update_state, open_update_log])
         .manage(update::Pending(Default::default()))
         .manage(update::Last(Default::default()))
         .setup(|app| {
@@ -295,12 +399,17 @@ pub fn run() {
 
             // Files given on the command line ("Open with").
             let args: Vec<String> = std::env::args().skip(1).collect();
+            let launched_with_files = args.iter().any(|a| !a.starts_with('-'));
             open_paths(&mpv, &args);
+            app.manage(Paths { watch_later: later.clone(), launched_with_files });
 
             // Save the resume point now and then, so a crash or power cut loses little.
             let saver = mpv.clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(15));
+                if CLOSING.load(Ordering::Relaxed) {
+                    break;
+                }
                 save_resume(&saver);
             });
             app.manage(Player(mpv));
@@ -309,15 +418,17 @@ pub fn run() {
         .on_window_event(|w, e| {
             if let WindowEvent::CloseRequested { .. } = e {
                 if let Some(p) = w.try_state::<Player>() {
-                    save_resume(&p.0);
-                    let _ = p.0.command(&["quit".into()]);
+                    shut_down(&p.0);
                 }
             }
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app, e| match e {
-            tauri::RunEvent::ExitRequested { code, .. } => eprintln!("[echo] exit requested, code {code:?}"),
+            tauri::RunEvent::ExitRequested { code, .. } => {
+                eprintln!("[echo] exit requested, code {code:?}");
+                exit_watchdog();
+            }
             tauri::RunEvent::WindowEvent { label, event: WindowEvent::CloseRequested { .. }, .. } => {
                 eprintln!("[echo] close requested: {label}")
             }

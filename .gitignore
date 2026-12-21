@@ -6,5 +6,7 @@ test-media/*.mkv
 test-media/*.flac
 test-media/*.mp4
 test-media/music/
+test-media/talks/
 Echo_*_setup.exe
 src-tauri/target-installer/
+src-tauri/target-test/

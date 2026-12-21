@@ -9,6 +9,7 @@
   <!-- Home: nothing is playing -->
   <section id="home">
     <div class="glow"></div>
+    <button id="homeSet" class="corner" data-tt="Settings"><span data-icon="gear"></span></button>
     <div id="homeIn">
       <div id="brand"><span class="logo" data-icon="logo"></span><span>Echo</span></div>
       <p id="homeHint" data-t="Drop a video or song anywhere"></p>
@@ -31,6 +32,17 @@
         <div id="mAlbum" dir="auto"></div>
         <div id="mPos"></div>
       </div>
+    </div>
+  </section>
+
+  <!-- Settings: every choice Echo has, opened from home (gear) or the player's settings menu -->
+  <section id="settings" class="hidden">
+    <div id="setIn">
+      <div id="setHead">
+        <button id="setClose" class="ic" data-tt="Back"><span data-icon="back"></span></button>
+        <h2 data-t="Settings"></h2>
+      </div>
+      <div id="setBody"></div>
     </div>
   </section>
 
