@@ -46,7 +46,10 @@ $notes = if (Test-Path $notesPath) { [IO.File]::ReadAllText($notesPath).Trim() }
 # Build. The target dir must be absolute, or tauri puts it under src-tauri\src-tauri.
 $env:CARGO_TARGET_DIR = Join-Path $root "src-tauri\target-installer"
 $env:TAURI_SIGNING_PRIVATE_KEY = [IO.File]::ReadAllText($keyPath)
-$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
+# echo.key has no password. Windows PowerShell 5.1 cannot hold an empty environment
+# variable (setting "" deletes it), so tauri asks "Password:" here: press Enter. To skip
+# the prompt, start this script from Git Bash with the variable already set, empty:
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD= powershell -ExecutionPolicy Bypass -File release.ps1
 npx tauri build
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 
